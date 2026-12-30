@@ -3,7 +3,7 @@ on: { workflow_dispatch: {}, push: { branches: [ci/mlnode-stop-check] } }
 permissions: { contents: read }
 jobs:
   unit:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
