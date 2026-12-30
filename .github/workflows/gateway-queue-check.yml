@@ -3,7 +3,7 @@ on: { workflow_dispatch: {}, push: { branches: [ci/gateway-queue-check] } }
 permissions: { contents: read }
 jobs:
   unit:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     defaults: { run: { working-directory: ./devshard } }
     steps:
