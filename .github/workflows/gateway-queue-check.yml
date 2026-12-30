@@ -1,11 +1,13 @@
 name: gateway-queue-check
 on: { workflow_dispatch: {}, push: { branches: [ci/gateway-queue-check] } }
 permissions: { contents: read }
+env: { BASE: 339b53da4bf249571f0455fd5bb3f6e70651bef2 }
+defaults: { run: { working-directory: ./devshard } }
 jobs:
-  unit:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    defaults: { run: { working-directory: ./devshard } }
+  as-in-verify-yml:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -14,16 +16,44 @@ jobs:
       - run: go vet ./cmd/gateway/...
       - name: New test under the race detector
         run: go test -race -count=50 -run 'Head' ./cmd/gateway/limits/
-      - name: Whole gateway
-        run: go test -race -count=1 ./cmd/gateway/...
+      - name: Gateway tests with race detector, no scenarios
+        if: ${{ !cancelled() }}
+        run: go test -race -count=1 -timeout 30m $(go list ./cmd/gateway/... | grep -v '/scenarios$')
+      - name: Scenarios without race
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout 30m ./cmd/gateway/scenarios/
       - name: The new test fails without the fix
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
-          git show 339b53da4bf249571f0455fd5bb3f6e70651bef2:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
+          git show $BASE:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
           if go test -count=1 ./cmd/gateway/limits/ | tee /tmp/old.txt; then echo "the old code passes"; exit 1; fi
           grep -c '^--- FAIL' /tmp/old.txt | grep -qx 1
           grep -q '^--- FAIL: TestAStarvingHeadThatLeavesLetsTheRequestsBehindItIn' /tmp/old.txt
           git checkout HEAD cmd/gateway/limits/gateway.go
       - uses: golangci/golangci-lint-action@v9
-        if: always()
-        with: { working-directory: devshard, args: "--new-from-rev=339b53da4bf249571f0455fd5bb3f6e70651bef2" }
+        if: ${{ !cancelled() }}
+        with: { version: v2.15.0, install-only: true }
+      - name: Lint gateway
+        if: ${{ !cancelled() }}
+        working-directory: ./devshard/cmd/gateway
+        run: golangci-lint run --timeout 15m ./...
+  scenarios-race:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04-arm], code: [fix, base] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.25.9", cache-dependency-path: devshard/go.sum }
+      - if: matrix.code == 'base'
+        run: git show $BASE:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
+      - name: One scenario 200 times, then all scenarios four times
+        run: |
+          go test -race -c -o /tmp/s.test ./cmd/gateway/scenarios/
+          cd cmd/gateway/scenarios
+          bad=0
+          for i in $(seq 200); do /tmp/s.test -test.count=1 -test.run '^TestRefusedAttemptsReplacedOnOneEscrowStayWithinItsHosts$' > /tmp/o.txt 2>&1 || { bad=$((bad+1)); grep -hE 'expectation|SIGSEGV' /tmp/o.txt | head -1; }; done
+          echo "RESULT ${{ matrix.os }} ${{ matrix.code }} one scenario: failed $bad of 200"
+          for i in 1 2 3 4; do /tmp/s.test -test.count=1 -test.timeout 30m > /tmp/o.txt 2>&1; c=$?; echo "RESULT ${{ matrix.os }} ${{ matrix.code }} all scenarios, pass $i: exit $c $(grep -hE '^--- FAIL|SIGSEGV|DATA RACE' /tmp/o.txt | sort | uniq -c | tr '\n' ';')"; done
