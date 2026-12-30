@@ -3,10 +3,12 @@ on: { workflow_dispatch: {}, push: { branches: [ci/mlnode-stop-check] } }
 permissions: { contents: read }
 jobs:
   unit:
-    runs-on: ubuntu-24.04-arm
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with: { submodules: true }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install "poetry==$(sed -nE 's/.*POETRY_VERSION[= ]+([0-9.]+).*/\1/p' mlnode/packages/api/Dockerfile | head -1)"
