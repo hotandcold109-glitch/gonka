@@ -1,0 +1,24 @@
+name: mlnode-stop-check
+on: { workflow_dispatch: {}, push: { branches: [ci/mlnode-stop-check] } }
+permissions: { contents: read }
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install "poetry==$(sed -nE 's/.*POETRY_VERSION[= ]+([0-9.]+).*/\1/p' mlnode/packages/api/Dockerfile | head -1)"
+      - run: cd mlnode/packages/api && poetry install --no-interaction
+      - name: Unit tests with the fix
+        run: cd mlnode/packages/api && poetry run make unit-tests-local
+      - name: Real processes with the fix
+        run: cd mlnode/packages/api && for t in 5 never; do poetry run python ../../../zhivaya_proba.py $t; done
+      - name: The same on the old code
+        run: |
+          git fetch -q --depth 1 https://github.com/gonka-ai/gonka.git upgrade-v0.2.18
+          git checkout FETCH_HEAD -- mlnode/packages/api/src/api/inference/vllm/runner.py
+          cd mlnode/packages/api
+          for t in 5 never; do poetry run python ../../../zhivaya_proba.py $t; done
+          poetry run pytest -q tests/unit/test_runner_stop.py || echo "old code fails, as expected"
