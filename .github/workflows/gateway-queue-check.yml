@@ -1,0 +1,29 @@
+name: gateway-queue-check
+on: { workflow_dispatch: {}, push: { branches: [ci/gateway-queue-check] } }
+permissions: { contents: read }
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    defaults: { run: { working-directory: ./devshard } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.25.9", cache-dependency-path: devshard/go.sum }
+      - run: go vet ./cmd/gateway/...
+      - name: New test under the race detector
+        run: go test -race -count=50 -run 'Head' ./cmd/gateway/limits/
+      - name: Whole gateway
+        run: go test -race -count=1 ./cmd/gateway/...
+      - name: The new test fails without the fix
+        run: |
+          set -o pipefail
+          git show 339b53da4bf249571f0455fd5bb3f6e70651bef2:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
+          if go test -count=1 ./cmd/gateway/limits/ | tee /tmp/old.txt; then echo "the old code passes"; exit 1; fi
+          grep -c '^--- FAIL' /tmp/old.txt | grep -qx 1
+          grep -q '^--- FAIL: TestAStarvingHeadThatLeavesLetsTheRequestsBehindItIn' /tmp/old.txt
+          git checkout HEAD cmd/gateway/limits/gateway.go
+      - uses: golangci/golangci-lint-action@v9
+        if: always()
+        with: { working-directory: devshard, args: "--new-from-rev=339b53da4bf249571f0455fd5bb3f6e70651bef2" }
