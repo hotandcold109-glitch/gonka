@@ -5,7 +5,7 @@ env: { BASE: 339b53da4bf249571f0455fd5bb3f6e70651bef2 }
 defaults: { run: { working-directory: ./devshard } }
 jobs:
   scenarios-race:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04-arm], code: [fix, base] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04-arm], code: [fix, base], part: [1, 2, 3] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -16,19 +16,23 @@ jobs:
       - if: matrix.code == 'base'
         run: git show $BASE:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
       - run: go test -race -c -o /tmp/s.test ./cmd/gateway/scenarios/
-      - name: All scenarios under the race detector, six passes
+      - name: All scenarios under the race detector, six passes per part
         run: |
           set +e
+          nm -n /tmp/s.test | grep -iE ' [tw] ' > /tmp/sym.txt
           cd cmd/gateway/scenarios
           for i in 1 2 3 4 5 6; do
             /tmp/s.test -test.v -test.count=1 -test.timeout 30m > /tmp/o.txt 2>&1; c=$?
-            echo "RESULT ${{ matrix.os }} ${{ matrix.code }} pass $i: exit $c, started $(grep -c '^=== RUN   Test[^/]*$' /tmp/o.txt), races $(grep -c 'WARNING: DATA RACE' /tmp/o.txt)"
+            echo "RESULT ${{ matrix.os }} ${{ matrix.code }} part ${{ matrix.part }} pass $i: exit $c, started $(grep -c '^=== RUN   Test[^/]*$' /tmp/o.txt), races $(grep -c 'WARNING: DATA RACE' /tmp/o.txt)"
             if [ $c -ne 0 ]; then
               grep -E '^--- FAIL' /tmp/o.txt | sed 's/^/  FAILED /'
-              n=$(grep -nE '^(fatal error|panic|SIGSEGV|unexpected fault|runtime:)' /tmp/o.txt | head -1 | cut -d: -f1)
-              if [ -n "$n" ]; then
-                echo "  RUNNING $(head -n $n /tmp/o.txt | grep '^=== RUN' | tail -1)"
-                tail -n +$n /tmp/o.txt | head -24 | sed 's/^/  CRASH /'
+              echo "  RUNNING $(grep '^=== RUN' /tmp/o.txt | tail -1)"
+              grep -nE 'ThreadSanitizer|FATAL|CHECK failed|race: |^SIG|^PC=|unknown pc|^fatal error|^panic' /tmp/o.txt | head -12 | cut -c1-300 | sed 's/^/  WHY /'
+              pc=$(grep -oE '^PC=0x[0-9a-f]+' /tmp/o.txt | head -1 | cut -c6-)
+              if [ -n "$pc" ]; then
+                p=$(printf '%016x' 0x${pc#x}); awk -v p="$p" '($1 "") <= (p "") {l=$0} ($1 "") > (p "") {exit} END {print "  SYMBOL " l}' /tmp/sym.txt
+              else
+                tail -n 25 /tmp/o.txt | cut -c1-300 | sed 's/^/  TAIL /'
               fi
             fi
           done
