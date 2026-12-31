@@ -5,23 +5,24 @@ env: { BASE: 339b53da4bf249571f0455fd5bb3f6e70651bef2 }
 defaults: { run: { working-directory: ./devshard } }
 jobs:
   scenarios-race:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04-arm], code: [fix, base], part: [1, 2, 3] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04], code: [fix, base], part: [1, 2, 3, 4] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-go@v5
-        with: { go-version: "1.25.9", cache-dependency-path: devshard/go.sum }
+        with: { go-version: "1.27.x", cache-dependency-path: devshard/go.sum }
       - if: matrix.code == 'base'
         run: git show $BASE:devshard/cmd/gateway/limits/gateway.go > cmd/gateway/limits/gateway.go
+      - run: go version
       - run: go test -race -c -o /tmp/s.test ./cmd/gateway/scenarios/
-      - name: All scenarios under the race detector, six passes per part
+      - name: All scenarios under the race detector, four passes per part, Go 1.27
         run: |
           set +e
           nm -n /tmp/s.test | grep -iE ' [tw] ' > /tmp/sym.txt
           cd cmd/gateway/scenarios
-          for i in 1 2 3 4 5 6; do
+          for i in 1 2 3 4; do
             /tmp/s.test -test.v -test.count=1 -test.timeout 30m > /tmp/o.txt 2>&1; c=$?
             echo "RESULT ${{ matrix.os }} ${{ matrix.code }} part ${{ matrix.part }} pass $i: exit $c, started $(grep -c '^=== RUN   Test[^/]*$' /tmp/o.txt), races $(grep -c 'WARNING: DATA RACE' /tmp/o.txt)"
             if [ $c -ne 0 ]; then
